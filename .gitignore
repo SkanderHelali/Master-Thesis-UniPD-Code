@@ -1,0 +1,6 @@
+# recordings are not part of this repository
+data/
+multi_sensor_dataset/raw/
+
+__pycache__/
+*.pyc

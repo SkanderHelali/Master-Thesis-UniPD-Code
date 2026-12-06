@@ -1,0 +1,197 @@
+# The multi-sensor rig: one PCA9548 per slot, every pair split across slot A (unit 1 at the start)
+# and slot B (unit 2), the AGS02MA pair on two software buses.
+#
+# Bus numbers are what the device-tree overlays create: `i2cdetect -l` on the Pi shows
+# /dev/i2c-2, -3, -20, -21. Addresses are the Adafruit/SparkFun defaults, except where a
+# comment says otherwise; `python3 -m sensorlog scan --config campaign.toml` settles them.
+# Every setting that shapes a measurement is written out below, even where it equals the driver default,
+# so a driver change cannot move a campaign setting silently; anything set here applies to both units of
+# the model.
+#
+# Rates: each model logs at the highest rate it sustains cleanly on this rig,
+# and the analysis resamples every class to one grid, with the same method on both units: accelerometers
+# 100 Hz, magnetometers 20 Hz, light 2 Hz, proximity 5 Hz, gas 1 Hz (0.5 Hz with the AGS02MA),
+# pressure 5 Hz. The chip-paced models (LIS3DH, ADXL343, MSA311, LIS3MDL, LTR390, ENS160) run on their
+# own oscillators, whose rates differ per unit and identify it unless resampled; a rate-only classifier
+# is their control.
+
+[campaign]
+data_dir = "~/campaign/raw"
+status_interval_s = 60
+rotate_s = 3600
+min_free_gb = 2.0
+
+[[bus]]
+slot = "A"
+role = "main"
+i2c = 2          # dtoverlay=i2c2-pi5,pins_4_5: GPIO 4 SDA (pin 7), GPIO 5 SCL (pin 29)
+mux = 0x70
+
+[[bus]]
+slot = "B"
+role = "main"
+i2c = 3          # dtoverlay=i2c3-pi5,pins_6_7: GPIO 6 SDA (pin 31), GPIO 7 SCL (pin 26)
+mux = 0x70
+
+[[bus]]
+slot = "A"
+role = "ags"
+i2c = 20         # dtoverlay=i2c-gpio,bus=20: GPIO 17 SDA (pin 11), GPIO 27 SCL (pin 13)
+
+[[bus]]
+slot = "B"
+role = "ags"
+i2c = 21         # dtoverlay=i2c-gpio,bus=21: GPIO 22 SDA (pin 15), GPIO 23 SCL (pin 16)
+
+# ch0: accelerometers
+[[device]]
+model = "LIS3DH"
+channel = 0
+units = [{ label = 1, id = "LIS3DH-1", address = 0x18 }, { label = 2, id = "LIS3DH-2", address = 0x18 }]
+# 100 Hz from the FIFO, the accelerometer grid; chip-paced (100.9 / 98.6 Hz measured).
+settings = { odr_hz = 100, range_g = 2, period_s = 0.1 }
+
+[[device]]
+model = "ADXL343"
+channel = 0
+units = [{ label = 1, id = "ADXL343-1", address = 0x53 }, { label = 2, id = "ADXL343-2", address = 0x53 }]
+# 100 Hz from the FIFO, the accelerometer grid; chip-paced (100.7 / 100.9 Hz measured).
+settings = { odr_hz = 100, range_g = 2, period_s = 0.1 }
+
+# Time-paced reads: the MSA311 data-ready flag is a pulse the bus cannot catch (see the driver docstring).
+[[device]]
+model = "MSA311"
+channel = 0
+units = [{ label = 1, id = "MSA311-1", address = 0x62 }, { label = 2, id = "MSA311-2", address = 0x62 }]
+# 125 Hz, the nearest ODR at or above the 100 Hz grid (62.5 falls below it); chip-paced (120.5 / 126.4 Hz),
+# 0.3-0.7 % of conversions skipped, which a resampler by timestamp absorbs.
+settings = { odr_hz = 125, range_g = 2 }
+
+# ch1: magnetometers
+[[device]]
+model = "LIS3MDL"
+channel = 1
+units = [{ label = 1, id = "LIS3MDL-1", address = 0x1C }, { label = 2, id = "LIS3MDL-2", address = 0x1C }]
+# 80 Hz, the ultra-high-performance maximum; chip-paced (79.4 / 81.2 Hz), resampled to the 20 Hz grid.
+settings = { odr_hz = 80, range_gauss = 4 }
+
+[[device]]
+model = "MLX90393"
+channel = 1
+units = [{ label = 1, id = "MLX90393-1", address = 0x18 }, { label = 2, id = "MLX90393-2", address = 0x18 }]
+# 20 Hz host-paced, the magnetometer grid: OSR 3 with DIG_FILT 4 converts in 31.7 ms, so <= 32 Hz at this noise.
+settings = { rate_hz = 20.0, gain_sel = 7, res = 0, dig_filt = 4, osr = 3, osr2 = 0 }
+
+[[device]]
+model = "TMAG5273"
+channel = 1      # 0x22, as both units answered on the bench; SparkFun's product page says 0x35
+units = [{ label = 1, id = "TMAG5273-1", address = 0x22 }, { label = 2, id = "TMAG5273-2", address = 0x22 }]
+# 80 Hz host-paced: a 32x-averaged conversion takes 4.9 ms, and at 17 uT of
+# noise per sample more samples are the only way down; about 3 % of a mux bus per unit.
+settings = { rate_hz = 80.0, conv_avg = 32, range_high = false, check_set_count = true }
+
+# ch2: light
+[[device]]
+model = "VEML7700"
+channel = 2
+units = [{ label = 1, id = "VEML7700-1", address = 0x10 }, { label = 2, id = "VEML7700-2", address = 0x10 }]
+# 2 Hz host-paced, the light grid: a 100 ms integration with the driver's x2 margin is a 208 ms cycle.
+settings = { integration_ms = 100, gain = 1, rate_hz = 2.0 }
+
+[[device]]
+model = "TSL2591"
+channel = 2
+units = [{ label = 1, id = "TSL2591-1", address = 0x29 }, { label = 2, id = "TSL2591-2", address = 0x29 }]
+# 2 Hz host-paced, the light grid (a 118 ms cycle).
+settings = { gain = 25, integration_ms = 100, rate_hz = 2.0 }
+
+[[device]]
+model = "LTR390"
+channel = 2
+units = [{ label = 1, id = "LTR390-1", address = 0x53 }, { label = 2, id = "LTR390-2", address = 0x53 }]
+# 18 bits every 100 ms: chip-paced, about 9.8 Hz, resampled to the 2 Hz light grid.
+settings = { gain = 3, resolution_bits = 18, rate_ms = 100 }
+
+# ch3: proximity / time of flight. The three emitters face one target, so each fires in its own
+# window of a shared 0.2 s period: slot A at phase_s, slot B half a period later (INTERLEAVE).
+#   ≈ 3-37 ms VL53L0X-A (33 ms budget, starts ≈ 3 ms in) | 45-82 APDS9960-A (≤ 37 ms) | 89-95 VCNL4040-A (5.5 ms)
+#   then the same + 100 ms for slot B                                               -> 5 Hz per unit
+# The ≈ 7 ms between neighbouring windows is what bus lateness may eat: the
+# dry run's `max_late_ms` for these three must stay well under it, or the phases need the period widened.
+[[device]]
+model = "VL53L0X"
+channel = 3
+units = [{ label = 1, id = "VL53L0X-1", address = 0x29 }, { label = 2, id = "VL53L0X-2", address = 0x29 }]
+settings = { budget_ms = 33, period_s = 0.2 }
+
+[[device]]
+model = "APDS9960"
+channel = 3
+units = [{ label = 1, id = "APDS9960-1", address = 0x39 }, { label = 2, id = "APDS9960-2", address = 0x39 }]
+settings = { period_s = 0.2, led_ma = 50, prox_gain = 4, pulse_us = 8, pulses = 8, als_gain = 4, integration_ms = 27.8 }
+phase_s = 0.045
+
+[[device]]
+model = "VCNL4040"
+channel = 3
+units = [{ label = 1, id = "VCNL4040-1", address = 0x60 }, { label = 2, id = "VCNL4040-2", address = 0x60 }]
+# Target ≈ 6 cm above the chips: 100 mA at 4T read 68 / 70 counts with under one
+# count of noise, so the drive is the chip's single-pulse maximum, 200 mA at 8T (234 / 233); the APDS9960 default reads
+# 144 / 147 of 255 there and stays.
+settings = { period_s = 0.2, ps_it = 8, led_ma = 200, duty = 40, ps_bits = 16, multi_pulse = 1, als = false }
+phase_s = 0.089
+
+# ch4: gas
+[[device]]
+model = "ENS160"
+channel = 4      # 0x53 default; 0x52 if the board's ADDR jumper is cut
+units = [{ label = 1, id = "ENS160-1", address = 0x53 }, { label = 2, id = "ENS160-2", address = 0x53 }]
+# The chip's own standard-mode cycle, about 1 Hz and chip-paced (0.948 / 0.952 Hz); its compensation
+# inputs stay fixed at 25 C and 50 %RH on both units.
+settings = { temp_c = 25.0, rh_pct = 50.0 }
+
+[[device]]
+model = "SGP40"
+channel = 4
+units = [{ label = 1, id = "SGP40-1", address = 0x59 }, { label = 2, id = "SGP40-2", address = 0x59 }]
+# 1 Hz host-paced, the cadence its VOC algorithm assumes; the driver takes no settings.
+
+# One read 40 ms after each request, every 2 s (period_s, never under 1.6): the datasheet's 1.5 s wait fails
+# on this firmware (see the driver docstring).
+[[device]]
+model = "AGS02MA"
+role = "ags"
+units = [{ label = 1, id = "AGS02MA-1", address = 0x1A }, { label = 2, id = "AGS02MA-2", address = 0x1A }]
+# read_after_s stays at the driver's 40 ms: 80 ms made unit 1 fail on the TVOC request
+# as well as on its read, 22 of 83 cycles against about 3-9 % at 40 ms.
+# Resistance only: unit 1 failed only on a cycle's second command,
+# the TVOC pair; with one request and one read per cycle both units logged 900 of 900 in 30 min
+# against 41 errors in the first 30 min with both commands. No TVOC (the vendor's estimate from the same resistance, a
+# flat ~100 ppb all day) and no RDY (pre-heat) bit are logged.
+settings = { period_s = 2.0, read_after_s = 0.04, read_tvoc = false }
+
+# ch5, ch6: the pressure dataset's pairs, on BB830 rows 1-32 (the converter has its own
+# board beside the BB830's far end, so its heat stays off them). Each unit keeps its address
+# from the pressure dataset, so the address is a second identity check; its strap wire (SDO on the LPS22HB and the
+# BMP280, CSB on the HW-291) must move with the board in a swap.
+[[device]]
+model = "LPS22HB"
+channel = 5
+units = [{ label = 1, id = "LPS22HB-1", address = 0x5C }, { label = 2, id = "LPS22HB-2", address = 0x5D }]
+# 5 Hz host-paced one-shot, the pressure grid the thesis's windows are built on (WS = 256 = 51 s).
+settings = { rate_hz = 5.0 }
+
+[[device]]
+model = "MS5607"
+channel = 5      # the HW-291 boards; `check-ms56xx` settled the formula: MS5607 on both
+units = [{ label = 1, id = "HW291-1", address = 0x76 }, { label = 2, id = "HW291-2", address = 0x77 }]
+# 5 Hz at OSR 4096; more conversions would add self-heating, a confound that differs by position.
+settings = { rate_hz = 5.0, osr = 4096, formula = "MS5607", require_prom_crc = true }
+
+[[device]]
+model = "BMP280"
+channel = 6      # 0x76 = #1, 0x77 = #2 as in the UNO firmware (acquisition/arduino_quantizing)
+units = [{ label = 1, id = "BMP280-1", address = 0x76 }, { label = 2, id = "BMP280-2", address = 0x77 }]
+# "forced": one host-started conversion per grid point, every row a distinct conversion (driver
+# docstring). "normal" reproduces the UNO's free-running cadence with a best-effort duplicate guard.
+settings = { rate_hz = 5.0, osrs_t = 4, osrs_p = 4, standby_ms = 125, iir = 0, mode = "forced" }
